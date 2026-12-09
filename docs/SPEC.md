@@ -90,6 +90,8 @@ The engine holds one full `GameState`. Each player sees only a filtered `PlayerV
 
 **PlayerView** (what `get_observation()` returns)
 
+`PlayerView` also includes the game's `GameConfig` (rules, payout table, tick limit), which is public.
+
 | Visible to everyone | Visible only to the owner | Visible to no one |
 | --- | --- | --- |
 | All fields, coins, face-up cards, discard pile, deck size, hand sizes, open offers, all options and their status | Own hand in order | Deck order, other hands, and in mode 3 whether a private draw triggered an option |
@@ -241,7 +243,9 @@ Humans and agents use the same five calls. Only the front end differs.
 - **Humans (v1):** a CLI REPL that prints the observation as text and accepts commands such as `plant`, `offer p2 give red receive option:green`, `say all "anyone need blue?"`. It's clunky, which is fine for now.
 - **Later:** a FastAPI + WebSocket server, so humans and agents in different processes can join the same table.
 
-**Scheduler.** A `GameRunner` asks the engine whose input is pending (`awaiting`), calls that seat's agent, applies the result, and repeats. Seats can be agents or humans in any mix.
+**Scheduler.** A `GameRunner` asks the engine whose input is pending (`awaiting`), calls that seat's agent, applies the result, and repeats. Seats can be agents or humans in any mix. If a seat's actions are rejected 3 times in a row, the runner submits a fallback for it (`Pass` if legal, otherwise the first legal action) and records an incident. Milestone 3 adds model-level retries on top of this.
+
+**Game logs.** One JSONL file per game. The first line is a header (`"kind": "header"`) with the game id, seed, config and the agent in each seat. Every following line is one event, exactly as the engine wrote it plus the session's timestamp. A log file alone is enough to replay its game. A tournament also writes `results.jsonl` (one line per game: result, turns, decisions, rejections, incidents, trades, replay check, errors) and `summary.json`.
 
 ## Agents
 
@@ -256,6 +260,26 @@ Every agent implements `act(observation, legal_actions, new_messages) -> (action
 | Tit-for-tat | Trust baseline: fulfils options unless the holder has breached against it before |
 | Opportunist | Trust baseline: reneges only when keeping the card is worth at least X coins |
 | Claude agent | The agent being evaluated (see below) |
+
+**Greedy heuristic rules** (implemented in `agents/heuristic.py`; written in milestone 2, pending your review)
+
+The agent values a bean it would have to plant against its own fields:
+
+- It extends a field that already holds that bean: 1.0, plus 0.5 if this reaches the next payout threshold.
+- It starts an empty field: 0.4.
+- It fits no field, so planting it forces a harvest: −1.0.
+
+Several incoming cards are valued in order, as if planted one after another. Giving away a hand card loses 0.8 × its value, so giving away a card that fits nothing counts as a gain. An offer's net value is what the agent receives minus what it gives.
+
+1. **Harvest:** it harvests any field that has reached its top payout. When a harvest is forced, it takes the legal harvest that pays the most coins now; on a tie, the smaller field.
+2. **Plant:** it plants the front card on a matching field, else an empty field, else it harvests first. It plants the second card only if that card extends a field.
+3. **Flip and trade, on each of its slots:** it accepts the open offer with the best positive net value. Otherwise it rejects an offer whose net value is negative. Otherwise it proposes at most one offer per partner per turn, whichever gains it the most:
+   - It gives away cards that fit none of its fields (unwanted face-up cards if active, otherwise hand cards) to a player whose field they extend. In return it asks for one bean that extends its own fields, if that player has no field of it.
+   - When not active, it asks the active player for face-up cards that extend its fields.
+   - Otherwise it asks a player for one bean that extends its fields, if that player has no field of that bean.
+
+   If none of these applies, it passes.
+4. **Plant received cards:** it plants cards that extend a field first, then the rest, harvesting when forced.
 
 **Claude agent design**
 

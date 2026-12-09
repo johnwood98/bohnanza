@@ -36,7 +36,7 @@ from bohnanza.engine.actions import (
 from bohnanza.engine.cards import BeanType
 from bohnanza.engine.config import GameConfig
 from bohnanza.engine.state import Phase
-from bohnanza.runner.simple_loop import play_game
+from bohnanza.runner.game_runner import play_game
 
 HELP = """\
 Commands

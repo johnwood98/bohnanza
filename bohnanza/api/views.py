@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from bohnanza.engine.cards import BeanType, Card
-from bohnanza.engine.config import FIELDS_PER_PLAYER, FLIP_COUNT
+from bohnanza.engine.config import FIELDS_PER_PLAYER, FLIP_COUNT, GameConfig
 from bohnanza.engine.events import Event, EventType
 from bohnanza.engine.state import Phase
 
@@ -45,6 +45,7 @@ class OfferView(BaseModel):
 
 class PlayerView(BaseModel):
     me: int
+    config: GameConfig | None = None  # public: rules, payout table, tick limit
     num_players: int = 0
     first_player: int = 0
     active_player: int = 0
@@ -84,6 +85,7 @@ class ViewBuilder:
         p = event.payload
         match event.type:
             case EventType.GAME_STARTED:
+                v.config = GameConfig.model_validate(p["config"])
                 v.num_players = p["num_players"]
                 v.first_player = p["first_player"]
                 v.active_player = p["first_player"]

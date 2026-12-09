@@ -23,7 +23,7 @@ from bohnanza.engine.events import EventType
 from bohnanza.engine.replay import record, replay_matches
 from bohnanza.engine.rules import Game
 from bohnanza.engine.state import Phase
-from bohnanza.runner.simple_loop import play_game
+from bohnanza.runner.game_runner import play_game
 
 SETTINGS = settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 seeds = st.integers(min_value=0, max_value=2**32 - 1)
