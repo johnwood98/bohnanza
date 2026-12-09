@@ -15,6 +15,7 @@ from bohnanza.api.views import PlayerView
 from bohnanza.engine.actions import (
     Action,
     FaceUpCard,
+    HandBean,
     HandCard,
     Item,
     LegalActions,
@@ -22,6 +23,7 @@ from bohnanza.engine.actions import (
     ProposeOffer,
     Transfer,
 )
+from bohnanza.engine.cards import BeanType
 
 
 class RandomAgent:
@@ -56,11 +58,12 @@ class RandomAgent:
         face_up: list[Item] = [FaceUpCard(slot=i) for i, c in enumerate(view.face_up) if c]
 
         giveable: list[Item] = [HandCard(card_id=c.id) for c in view.my_hand]
-        requestable: list[Item] = []
+        # Other players' hand card ids are hidden, so ask for a bean type instead.
+        requestable: list[Item] = [HandBean(bean=self.rng.choice(list(BeanType)))]
         if me == active:
             giveable += face_up
         else:
-            requestable = face_up  # other players' hand card ids are hidden
+            requestable += face_up
 
         give = self._sample(giveable)
         get = self._sample(requestable)

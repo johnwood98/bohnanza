@@ -3,6 +3,7 @@
 from bohnanza.engine.actions import (
     AcceptOffer,
     FaceUpCard,
+    HandBean,
     HandCard,
     Pass,
     PlantCard,
@@ -263,3 +264,107 @@ def test_draw_adds_three_cards_to_back_of_hand() -> None:
     plant_all_received(game)
     assert me.hand[: len(hand_before)] == hand_before
     assert len(me.hand) == len(hand_before) + 3
+
+
+# --- HandBean: asking for a bean type from another player's hand (open question 15) ---
+
+
+def _bean_offer(game: Game, giver: int, taker: int, bean: B, n: int = 1) -> ProposeOffer:
+    return ProposeOffer(
+        transfers=[Transfer(from_=giver, to=taker, item=HandBean(bean=bean)) for _ in range(n)]
+    )
+
+
+def test_hand_bean_proposal_does_not_reveal_the_other_hand() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    set_hand(game, b, [B.WAX])  # b has no red
+    to_trading(game)
+    result = ok(game.submit(a, _bean_offer(game, b, a, B.RED)))
+    proposed = next(e for e in result.events if e.type is EventType.OFFER_PROPOSED)
+    assert proposed.payload["transfers"][0] == {
+        "from": b,
+        "to": a,
+        "source": "hand_bean",
+        "slot": None,
+        "bean": "red",
+        "card": None,
+    }
+
+
+def test_giver_without_the_bean_cannot_accept() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    set_hand(game, b, [B.WAX])
+    to_trading(game)
+    ok(game.submit(a, _bean_offer(game, b, a, B.RED)))
+    assert AcceptOffer(offer_id=0) not in game.legal_actions(b).actions
+    rej = rejected(game.submit(b, AcceptOffer(offer_id=0)), "ITEM_UNAVAILABLE")
+    assert rej.message == f"Seat {b} needs 1 red in hand but has 0."
+    assert game.events[-1].visibility == [b]  # only the giver learns why
+
+
+def test_hand_bean_defaults_to_front_most_matching_card() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    hand = list(set_hand(game, b, [B.WAX, B.RED, B.SOY, B.RED]))
+    to_trading(game)
+    ok(game.submit(a, _bean_offer(game, b, a, B.RED)))
+    ok(game.submit(b, AcceptOffer(offer_id=0)))
+    assert game.state.players[a].received == [hand[1]]
+    assert game.state.players[b].hand == [hand[0], hand[2], hand[3]]
+
+
+def test_giver_can_name_which_card_to_give() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    hand = list(set_hand(game, b, [B.RED, B.SOY, B.RED]))
+    to_trading(game)
+    ok(game.submit(a, _bean_offer(game, b, a, B.RED)))
+    ok(game.submit(b, AcceptOffer(offer_id=0, card_ids=[hand[2].id])))
+    assert game.state.players[a].received == [hand[2]]
+
+
+def test_named_card_must_match_the_asked_bean() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    hand = list(set_hand(game, b, [B.RED, B.SOY]))
+    to_trading(game)
+    ok(game.submit(a, _bean_offer(game, b, a, B.RED)))
+    rejected(game.submit(b, AcceptOffer(offer_id=0, card_ids=[hand[1].id])), "INVALID_CHOICE")
+
+
+def test_two_of_a_bean_needs_two_in_hand() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    set_hand(game, b, [B.RED, B.SOY])
+    to_trading(game)
+    ok(game.submit(a, _bean_offer(game, b, a, B.RED, n=2)))
+    rejected(game.submit(b, AcceptOffer(offer_id=0)), "ITEM_UNAVAILABLE")
+
+
+def test_proposer_asking_for_own_beans_is_checked_up_front() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    set_hand(game, a, [B.WAX, B.SOY])
+    to_trading(game)  # plants the wax
+    rejected(game.submit(a, _bean_offer(game, a, b, B.RED)), "ITEM_UNAVAILABLE")
+    ok(game.submit(a, _bean_offer(game, a, b, B.SOY)))
+
+
+def test_hand_bean_trade_updates_views() -> None:
+    from bohnanza.api.views import build_view
+
+    game = new_game()
+    a, b, _ = _seats(game)
+    to_trading(game)
+    dealt = list(game.state.players[b].hand)  # the real deal, so views know it too
+    bean = dealt[-1].bean
+    given = next(c for c in dealt if c.bean == bean)  # front-most of that bean
+    ok(game.submit(a, _bean_offer(game, b, a, bean)))
+    ok(game.submit(b, AcceptOffer(offer_id=0)))
+    vb = build_view(game.events, b)
+    assert vb.my_hand == [c for c in dealt if c != given]
+    va = build_view(game.events, a)
+    assert va.seats[b].hand_size == len(dealt) - 1
+    assert va.seats[a].received[-1] == given

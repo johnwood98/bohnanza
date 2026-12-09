@@ -49,6 +49,7 @@ class Offer(BaseModel):
     proposer: int
     transfers: list[Transfer]
     accepted_by: list[int]
+    chosen_cards: dict[int, list[int]] = Field(default_factory=dict)  # seat -> card ids
 
     @property
     def participants(self) -> list[int]:

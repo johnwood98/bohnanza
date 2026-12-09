@@ -19,6 +19,7 @@ from bohnanza.engine.actions import (
     AcceptOffer,
     Action,
     FaceUpCard,
+    HandBean,
     HandCard,
     Harvest,
     LegalActions,
@@ -165,7 +166,8 @@ class Game:
                 if offer.proposer == player:
                     actions.append(WithdrawOffer(offer_id=offer.id))
                 elif player in offer.participants and player not in offer.accepted_by:
-                    actions.append(AcceptOffer(offer_id=offer.id))
+                    if self._accept_problem(player, offer, []) is None:
+                        actions.append(AcceptOffer(offer_id=offer.id))
                     actions.append(RejectOffer(offer_id=offer.id))
             actions.append(Pass())
             has_face_up = any(c is not None for c in s.face_up)
@@ -282,6 +284,10 @@ class Game:
                     raise _Reject("NOT_PARTICIPANT", f"You are not part of offer {oid}.")
                 if player in offer.accepted_by:
                     raise _Reject("ALREADY_ACCEPTED", f"You already accepted offer {oid}.")
+                if isinstance(action, AcceptOffer):
+                    problem = self._accept_problem(player, offer, action.card_ids)
+                    if problem is not None:
+                        raise _Reject(*problem)
             case WithdrawOffer(offer_id=oid):
                 self._require_phase(Phase.FLIP_AND_TRADE, action)
                 if self._find_offer(oid).proposer != player:
@@ -365,6 +371,8 @@ class Game:
             raise _Reject("TRADE_NOT_CONNECTED", "All participants in an offer must be connected.")
         seen: set[tuple[str, int]] = set()
         for t in transfers:
+            if isinstance(t.item, HandBean):
+                continue  # may repeat; settled when the trade executes
             match t.item:
                 case HandCard(card_id=cid):
                     key = ("hand", cid)
@@ -387,6 +395,57 @@ class Game:
             reason = self._unavailable(t)
             if reason:
                 raise _Reject("ITEM_UNAVAILABLE", reason)
+        # A proposer may ask for beans from their own hand too; checking their own hand
+        # leaks nothing. Other players' hands are checked only when they accept.
+        own = [t for t in transfers if t.from_ == proposer]
+        reason = self._hand_bean_shortfall(proposer, own)
+        if reason:
+            raise _Reject("ITEM_UNAVAILABLE", reason)
+
+    def _hand_bean_shortfall(self, seat: int, transfers: list[Transfer]) -> str | None:
+        """Why `seat` can't cover these transfers' HandBean items, or None if it can."""
+        hand = self.state.players[seat].hand
+        reserved = {t.item.card_id for t in transfers if isinstance(t.item, HandCard)}
+        free = [c for c in hand if c.id not in reserved]
+        for bean in {t.item.bean for t in transfers if isinstance(t.item, HandBean)}:
+            needed = sum(
+                1 for t in transfers if isinstance(t.item, HandBean) and t.item.bean == bean
+            )
+            have = sum(1 for c in free if c.bean == bean)
+            if have < needed:
+                return f"Seat {seat} needs {needed} {bean.value} in hand but has {have}."
+        return None
+
+    def _accept_problem(
+        self, player: int, offer: Offer, card_ids: list[int]
+    ) -> tuple[str, str] | None:
+        """Why `player` can't accept `offer` with these card choices, or None."""
+        mine = [t for t in offer.transfers if t.from_ == player]
+        beans = [t.item.bean for t in mine if isinstance(t.item, HandBean)]
+        if card_ids:
+            if not beans:
+                return ("INVALID_CHOICE", "card_ids only apply to HandBean items you give.")
+            if len(set(card_ids)) != len(card_ids):
+                return ("INVALID_CHOICE", "card_ids contains the same card twice.")
+            hand = {c.id: c for c in self.state.players[player].hand}
+            for cid in card_ids:
+                if cid not in hand:
+                    return ("INVALID_CHOICE", f"Card {cid} is not in your hand.")
+                if hand[cid].bean not in beans:
+                    return (
+                        "INVALID_CHOICE",
+                        f"Card {cid} is {hand[cid].bean.value}; this offer asks you for "
+                        + ", ".join(sorted({b.value for b in beans}))
+                        + ".",
+                    )
+        for t in mine:
+            reason = self._unavailable(t)
+            if reason:
+                return ("ITEM_UNAVAILABLE", reason)
+        reason = self._hand_bean_shortfall(player, mine)
+        if reason:
+            return ("ITEM_UNAVAILABLE", reason)
+        return None
 
     def _unavailable(self, t: Transfer) -> str | None:
         s = self.state
@@ -399,6 +458,8 @@ class Game:
                     return "Only the active player can give face-up cards."
                 if not 0 <= slot < len(s.face_up) or s.face_up[slot] is None:
                     return f"There is no face-up card in slot {slot}."
+            case HandBean():
+                pass  # checked per player by _hand_bean_shortfall
         return None
 
     def _find_offer(self, offer_id: int) -> Offer:
@@ -435,8 +496,8 @@ class Game:
             case ProposeOffer(transfers=transfers):
                 self._propose(player, transfers)
                 self._advance_trade_slot(passed_by=None)
-            case AcceptOffer(offer_id=oid):
-                self._accept(player, oid)
+            case AcceptOffer():
+                self._accept(player, action)
                 self._advance_trade_slot(passed_by=None)
             case RejectOffer(offer_id=oid):
                 self._resolve_offer(self._find_offer(oid), "rejected", by=player)
@@ -494,57 +555,101 @@ class Game:
                 "offer_id": offer.id,
                 "proposer": proposer,
                 "participants": offer.participants,
-                "transfers": [self._describe_transfer(t) for t in transfers],
+                "transfers": [self._describe_proposed(t) for t in transfers],
             },
         )
 
-    def _describe_transfer(self, t: Transfer) -> dict[str, Any]:
+    def _describe_proposed(self, t: Transfer) -> dict[str, Any]:
+        """Public description of a proposed transfer. A HandBean names only the bean."""
         s = self.state
-        card: Card | None
+        base: dict[str, Any] = {"from": t.from_, "to": t.to}
         match t.item:
             case HandCard(card_id=cid):
                 card = next(c for c in s.players[t.from_].hand if c.id == cid)
-                source, slot = "hand", None
-            case FaceUpCard(slot=slot_idx):
-                card = s.face_up[slot_idx]
-                source, slot = "face_up", slot_idx
-        assert card is not None
-        return {
-            "from": t.from_,
-            "to": t.to,
-            "source": source,
-            "slot": slot,
-            "card": _card_json(card),
-        }
+                return {**base, "source": "hand", "slot": None, "card": _card_json(card)}
+            case FaceUpCard(slot=slot):
+                face = s.face_up[slot]
+                assert face is not None
+                return {**base, "source": "face_up", "slot": slot, "card": _card_json(face)}
+            case HandBean(bean=bean):
+                return {
+                    **base,
+                    "source": "hand_bean",
+                    "slot": None,
+                    "bean": bean.value,
+                    "card": None,
+                }
+        raise AssertionError("unreachable")
 
-    def _accept(self, player: int, offer_id: int) -> None:
-        offer = self._find_offer(offer_id)
+    def _accept(self, player: int, action: AcceptOffer) -> None:
+        offer = self._find_offer(action.offer_id)
         offer.accepted_by.append(player)
+        if action.card_ids:
+            offer.chosen_cards[player] = list(action.card_ids)
         if set(offer.accepted_by) != set(offer.participants):
             return
-        for t in offer.transfers:
-            reason = self._unavailable(t)
-            if reason:
-                self._resolve_offer(offer, "cancelled", by=player, detail=reason)
-                return
-        moved = [self._describe_transfer(t) for t in offer.transfers]
-        self._execute(offer)
+        resolved = self._resolve_cards(offer)
+        if isinstance(resolved, str):
+            self._resolve_offer(offer, "cancelled", by=player, detail=resolved)
+            return
+        moved = []
+        for t, card in zip(offer.transfers, resolved, strict=True):
+            source = "face_up" if isinstance(t.item, FaceUpCard) else "hand"
+            slot = t.item.slot if isinstance(t.item, FaceUpCard) else None
+            moved.append(
+                {
+                    "from": t.from_,
+                    "to": t.to,
+                    "source": source,
+                    "slot": slot,
+                    "card": _card_json(card),
+                }
+            )
+        self._execute(offer, resolved)
         self._emit(EventType.TRADE_EXECUTED, player, {"offer_id": offer.id, "transfers": moved})
         self._resolve_offer(offer, "accepted", by=player)
 
-    def _execute(self, offer: Offer) -> None:
+    def _resolve_cards(self, offer: Offer) -> list[Card] | str:
+        """Pick the concrete card for every transfer, or say why the trade can't go through."""
         s = self.state
-        for t in offer.transfers:
-            card: Card | None
+        cards: list[Card | None] = [None] * len(offer.transfers)
+        taken: set[int] = set()
+        for i, t in enumerate(offer.transfers):
+            reason = self._unavailable(t)
+            if reason:
+                return reason
             match t.item:
                 case HandCard(card_id=cid):
-                    hand = s.players[t.from_].hand
-                    card = next(c for c in hand if c.id == cid)
-                    hand.remove(card)
+                    cards[i] = next(c for c in s.players[t.from_].hand if c.id == cid)
+                    taken.add(cid)
                 case FaceUpCard(slot=slot):
-                    card = s.face_up[slot]
-                    s.face_up[slot] = None
-            assert card is not None
+                    cards[i] = s.face_up[slot]
+                case HandBean():
+                    pass
+        for i, t in enumerate(offer.transfers):
+            if not isinstance(t.item, HandBean):
+                continue
+            bean = t.item.bean
+            candidates = [
+                c for c in s.players[t.from_].hand if c.bean == bean and c.id not in taken
+            ]
+            if not candidates:
+                return f"Seat {t.from_} has no {bean.value} left to give."
+            named = offer.chosen_cards.get(t.from_, [])
+            preferred = [c for cid in named for c in candidates if c.id == cid]
+            pick = preferred[0] if preferred else candidates[0]
+            cards[i] = pick
+            taken.add(pick.id)
+        assert all(c is not None for c in cards)
+        return [c for c in cards if c is not None]
+
+    def _execute(self, offer: Offer, cards: list[Card]) -> None:
+        s = self.state
+        for t, card in zip(offer.transfers, cards, strict=True):
+            if isinstance(t.item, FaceUpCard):
+                s.face_up[t.item.slot] = None
+            else:
+                s.players[t.from_].hand.remove(card)
             s.players[t.to].received.append(card)
 
     def _resolve_offer(

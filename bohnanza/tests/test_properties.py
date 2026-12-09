@@ -121,6 +121,7 @@ raw_actions = st.fixed_dictionaries(
         "field": st.integers(-1, 3),
         "card_id": st.integers(-1, 131),
         "offer_id": st.integers(-1, 30),
+        "card_ids": st.lists(st.integers(-1, 131), max_size=2),
         "transfers": st.lists(
             st.fixed_dictionaries(
                 {
@@ -132,6 +133,9 @@ raw_actions = st.fixed_dictionaries(
                         ),
                         st.fixed_dictionaries(
                             {"kind": st.just("face_up_card"), "slot": st.integers(-1, 2)}
+                        ),
+                        st.fixed_dictionaries(
+                            {"kind": st.just("hand_bean"), "bean": st.sampled_from(["red", "x"])}
                         ),
                     ),
                 }

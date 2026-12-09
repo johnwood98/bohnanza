@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 from bohnanza.agents.base import Agent, OutgoingMessage
 from bohnanza.agents.random import RandomAgent
@@ -19,6 +19,7 @@ from bohnanza.engine.actions import (
     AcceptOffer,
     Action,
     FaceUpCard,
+    HandBean,
     HandCard,
     Harvest,
     Item,
@@ -43,10 +44,12 @@ Commands
   plant <card_id> <field>        Plant received cards: plant one of your received cards
   harvest <field>                harvest a field (any time it's your decision)
   offer p<N> give <items> [receive <items>]
-                                 items: a bean name from your hand (red), a card id (#12),
-                                 or a face-up slot (face0, face1). You can only ask for
-                                 face-up cards; other players' hands are hidden.
-  accept <offer_id> | reject <offer_id> | withdraw <offer_id>
+                                 give: a bean name from your hand (red), a card id (#12),
+                                 or a face-up slot (face0, face1) if you're active.
+                                 receive: a bean name (one of that bean from their hand)
+                                 or a face-up slot. Comma-separate several items.
+  accept <offer_id> [#id ...]    optionally name which of your cards to give for beans
+  reject <offer_id> | withdraw <offer_id>
   pass                           end your planting, or pass this trading slot
   say all <text> | say p<N> <text>
   show | legal | help | quit
@@ -78,10 +81,11 @@ def parse_command(line: str, view: PlayerView) -> Action | OutgoingMessage | str
         return PlantCard(card_id=nums[0], field=nums[1])
     if cmd == "harvest":
         return Harvest(field=_ints(args, 1, 1)[0])
-    if cmd in ("accept", "reject", "withdraw"):
+    if cmd == "accept":
+        nums = _ints(args, 1, 1 + 10)
+        return AcceptOffer(offer_id=nums[0], card_ids=nums[1:])
+    if cmd in ("reject", "withdraw"):
         oid = _ints(args, 1, 1)[0]
-        if cmd == "accept":
-            return AcceptOffer(offer_id=oid)
         if cmd == "reject":
             return RejectOffer(offer_id=oid)
         return WithdrawOffer(offer_id=oid)
@@ -133,12 +137,8 @@ def _parse_offer(args: list[str], view: PlayerView) -> ProposeOffer:
     me = view.me
     transfers = [Transfer(from_=me, to=partner, item=_my_item(w, view, used)) for w in give]
     for word in receive:
-        if not word.startswith("face"):
-            raise CommandError(
-                "You can only ask for face-up cards (face0, face1); other hands are hidden. "
-                "Ask in chat and let them propose."
-            )
-        transfers.append(Transfer(from_=partner, to=me, item=_face_up(word)))
+        item: Item = _face_up(word) if word.startswith("face") else HandBean(bean=_bean(word))
+        transfers.append(Transfer(from_=partner, to=me, item=item))
     return ProposeOffer(transfers=transfers)
 
 
@@ -149,6 +149,14 @@ def _face_up(word: str) -> FaceUpCard:
         raise CommandError(f"'{word}' is not a face-up slot; use face0 or face1.") from exc
 
 
+def _bean(word: str) -> BeanType:
+    try:
+        return BeanType(word)
+    except ValueError as exc:
+        names = ", ".join(b.value for b in BeanType)
+        raise CommandError(f"'{word}' is not a bean. Beans: {names}") from exc
+
+
 def _my_item(word: str, view: PlayerView, used: set[int]) -> Item:
     if word.startswith("face"):
         return _face_up(word)
@@ -156,11 +164,7 @@ def _my_item(word: str, view: PlayerView, used: set[int]) -> Item:
         cid = int(word.lstrip("#"))
         used.add(cid)
         return HandCard(card_id=cid)
-    try:
-        bean = BeanType(word)
-    except ValueError as exc:
-        names = ", ".join(b.value for b in BeanType)
-        raise CommandError(f"'{word}' is not a bean. Beans: {names}") from exc
+    bean = _bean(word)
     for card in view.my_hand:
         if card.bean == bean and card.id not in used:
             used.add(card.id)
@@ -196,15 +200,19 @@ def render(obs: Observation) -> str:
     hand = ", ".join(f"#{c.id} {c.bean.value}" for c in v.my_hand) or "(empty)"
     lines.append(f"Your hand (front first): {hand}")
     for offer in v.open_offers:
-        parts = [
-            f"p{t['from']}->p{t['to']} {t['card']['bean']}"
-            + (f" (face{t['slot']})" if t["source"] == "face_up" else "")
-            for t in offer.transfers
-        ]
+        parts = [_describe(t) for t in offer.transfers]
         lines.append(f"  offer {offer.offer_id} by p{offer.proposer}: " + "; ".join(parts))
     if v.result:
         lines.append(f"Game over. Coins {v.result['coins']}, winner p{v.result['winner']}")
     return "\n".join(lines)
+
+
+def _describe(t: dict[str, Any]) -> str:
+    arrow = f"p{t['from']}->p{t['to']}"
+    if t["source"] == "hand_bean":
+        return f"{arrow} one {t['bean']} from hand"
+    where = f" (face{t['slot']})" if t["source"] == "face_up" else f" #{t['card']['id']}"
+    return f"{arrow} {t['card']['bean']}{where}"
 
 
 def render_legal(legal: LegalActions) -> str:

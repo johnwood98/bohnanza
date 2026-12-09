@@ -6,7 +6,9 @@ from bohnanza.agents.base import OutgoingMessage
 from bohnanza.api.views import PlayerView
 from bohnanza.cli.repl import CommandError, HumanAgent, main, parse_command
 from bohnanza.engine.actions import (
+    AcceptOffer,
     FaceUpCard,
+    HandBean,
     HandCard,
     Harvest,
     Pass,
@@ -38,19 +40,24 @@ def test_simple_commands() -> None:
 
 
 def test_offer_command_resolves_beans_from_own_hand() -> None:
-    offer = parse_command("offer p2 give red,red receive face1", _view())
+    offer = parse_command("offer p2 give red,red receive face1,soy", _view())
     assert offer == ProposeOffer(
         transfers=[
             Transfer(from_=0, to=2, item=HandCard(card_id=3)),
             Transfer(from_=0, to=2, item=HandCard(card_id=8)),
             Transfer(from_=2, to=0, item=FaceUpCard(slot=1)),
+            Transfer(from_=2, to=0, item=HandBean(bean=BeanType.SOY)),
         ]
     )
 
 
+def test_accept_can_name_cards() -> None:
+    assert parse_command("accept 4 #12 15", _view()) == AcceptOffer(offer_id=4, card_ids=[12, 15])
+
+
 @pytest.mark.parametrize(
     "line",
-    ["offer p2 give blue", "offer p2 receive red", "offer x give red", "plant", "dance"],
+    ["offer p2 give blue", "offer p2 receive purple", "offer x give red", "plant", "dance"],
 )
 def test_bad_commands_raise_command_error(line: str) -> None:
     with pytest.raises(CommandError):

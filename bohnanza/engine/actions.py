@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from bohnanza.engine.cards import BeanType
 from bohnanza.engine.events import Event
 
 _ACTION_CONFIG = ConfigDict(frozen=True, extra="forbid")
@@ -26,7 +27,20 @@ class FaceUpCard(BaseModel):
     slot: int
 
 
-Item = Annotated[HandCard | FaceUpCard, Field(discriminator="kind")]
+class HandBean(BaseModel):
+    """One bean of this type from the giver's hand (open question 15).
+
+    Proposing it never looks at the giver's hand. The card is chosen when the trade
+    executes: one the giver named in `AcceptOffer.card_ids`, else the matching card
+    nearest the front of their hand.
+    """
+
+    model_config = _ACTION_CONFIG
+    kind: Literal["hand_bean"] = "hand_bean"
+    bean: BeanType
+
+
+Item = Annotated[HandCard | HandBean | FaceUpCard, Field(discriminator="kind")]
 
 
 class Transfer(BaseModel):
@@ -74,9 +88,13 @@ class ProposeOffer(BaseModel):
 
 
 class AcceptOffer(BaseModel):
+    """`card_ids` optionally names which of your hand cards to give for `HandBean` items
+    you are giving. Unnamed ones default to the matching card nearest the front."""
+
     model_config = _ACTION_CONFIG
     type: Literal["AcceptOffer"] = "AcceptOffer"
     offer_id: int
+    card_ids: list[int] = Field(default_factory=list)
 
 
 class RejectOffer(BaseModel):
