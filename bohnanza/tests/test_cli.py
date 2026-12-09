@@ -86,3 +86,8 @@ def test_watch_mode_plays_a_full_game(capsys: pytest.CaptureFixture[str]) -> Non
     assert main(["--seed", "3", "--watch"]) == 0
     out = capsys.readouterr().out
     assert "Game over after" in out
+
+
+def test_watch_heuristics(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--seed", "1", "--watch", "--opponents", "heuristic"]) == 0
+    assert "Game over after" in capsys.readouterr().out

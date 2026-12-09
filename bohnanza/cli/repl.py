@@ -1,6 +1,7 @@
 """Text REPL for human players. Clunky on purpose (spec: Front ends).
 
 uv run bohnanza --seed 7            # you are seat 0, random agents fill the rest
+uv run bohnanza --seed 7 --opponents heuristic   # play against the greedy heuristic
 uv run bohnanza --seed 7 --watch    # four random agents, printed as they play
 """
 
@@ -11,6 +12,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from bohnanza.agents.base import Agent, OutgoingMessage
+from bohnanza.agents.heuristic import HeuristicAgent
 from bohnanza.agents.random import RandomAgent
 from bohnanza.api.session import ChatMessageView, Observation
 from bohnanza.api.views import PlayerView
@@ -300,7 +302,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--players", type=int, default=4, choices=(4, 5))
     parser.add_argument("--seat", type=int, default=0, help="your seat (default 0)")
     parser.add_argument("--max-ticks", type=int, default=5)
-    parser.add_argument("--watch", action="store_true", help="random agents only")
+    parser.add_argument("--watch", action="store_true", help="agents only, printed as they play")
+    parser.add_argument(
+        "--opponents",
+        choices=("random", "heuristic"),
+        default="random",
+        help="agent type for the other seats (default random)",
+    )
     args = parser.parse_args(argv)
 
     config = GameConfig(num_players=args.players, max_ticks=args.max_ticks)
@@ -308,8 +316,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     for seat in range(args.players):
         if not args.watch and seat == args.seat:
             agents.append(HumanAgent())
-        elif args.watch:
+        elif args.watch and args.opponents == "random":
             agents.append(WatchingAgent(f"{args.seed}:agent:{seat}"))
+        elif args.opponents == "heuristic":
+            agents.append(HeuristicAgent(f"{args.seed}:agent:{seat}"))
         else:
             agents.append(RandomAgent(f"{args.seed}:agent:{seat}"))
     if not args.watch:
