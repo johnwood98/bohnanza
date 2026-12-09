@@ -203,7 +203,7 @@ Actions are Pydantic models with a `type` field to tell them apart, so they work
 
 `Transfer` is `{from, to, item}`. Any participant can propose an offer. It goes through, all at once, only when every other participant has accepted it. If any participant rejects it, it dies. If an item is no longer available when the last player accepts, the offer is cancelled. A two-player trade is just an offer with two participants. A gift is an offer whose transfers all go one way.
 
-`Item` is one of: `HandCard(card_id)`, `FaceUpCard(slot)`, `OptionGrant(bean_type, count)` or `ReleaseOption(option_id)`. Only the active player can give a `FaceUpCard`. Only the player granting an option can give an `OptionGrant`, and only in modes 2–4. A `count` of n creates n separate one-bean options, placed next to each other in the queue. Only an option's holder can give a `ReleaseOption`, and only to its grantor. The engine checks the participant and connectivity rules from Multiparty trades when an offer is proposed, and rejects offers that break them with code `TRADE_NOT_CONNECTED` or `ACTIVE_PLAYER_NOT_INVOLVED`.
+`Item` is one of: `HandCard(card_id)` (from the proposer's own hand), `HandBean(bean)` (one bean of that type from another player's hand; see open question 15), `FaceUpCard(slot)`, `OptionGrant(bean_type, count)` or `ReleaseOption(option_id)`. Only the active player can give a `FaceUpCard`. Only the player granting an option can give an `OptionGrant`, and only in modes 2–4. A `count` of n creates n separate one-bean options, placed next to each other in the queue. Only an option's holder can give a `ReleaseOption`, and only to its grantor. The engine checks the participant and connectivity rules from Multiparty trades when an offer is proposed, and rejects offers that break them with code `TRADE_NOT_CONNECTED` or `ACTIVE_PLAYER_NOT_INVOLVED`.
 
 **Rejection format**
 
@@ -217,7 +217,7 @@ Errors that explain the problem and list legal actions let agents recover. Rejec
 
 `GameStarted`, `CardPlanted`, `FieldHarvested`, `CardsFlipped`, `OfferProposed`, `OfferResolved`, `TradeExecuted`, `OptionCreated`, `OptionTriggered`, `OptionResolved` (fulfilled / rejected / breached / cancelled / expired), `OptionCancelProposed`, `BreachAnnounced` (mode 4), `CardsDrawn`, `DeckReshuffled`, `ChatMessage`, `ActionRejected`, `GameEnded`.
 
-Added in milestone 1 (pending review, open question 16): `ActionAccepted` (the accepted action itself, so the log alone is enough to replay), `PhaseStarted` (phase, active player, turn), and `DeckExhausted` (the deck ran out; says whether the game is ending, since the last exhaustion has no reshuffle).
+Added in milestone 1: `ActionAccepted` (the accepted action itself, so the log alone is enough to replay), `PhaseStarted` (phase, active player, turn), and `DeckExhausted` (the deck ran out; says whether the game is ending, since the last exhaustion has no reshuffle).
 
 A private draw is logged as two `CardsDrawn` events: one with the cards, visible only to the drawer, and one with only the count, visible to everyone else.
 
@@ -313,6 +313,10 @@ Each milestone ends with something you can demo.
 
 1. **Engine, mode 1.** Card data, `GameState`, the four phases, harvesting and the bean-protection rule, the event log and replay. Property tests (card count stays constant, every game ends, replay matches). Random agent and CLI.
 2. **Runner and baselines.** `GameRunner`, the greedy heuristic, a tournament script, and JSONL logs. Gate: 1,000 random games with no errors.
+   - Logs: one JSONL file per game under `logs/`: a header line with seed and config, then one event per line.
+   - The tournament script rotates seats over shared seeds, runs games in parallel, and prints win rate and mean coins per agent with 95% confidence intervals. Fuller metrics wait for milestone 5.
+   - The greedy heuristic's exact rules are designed during the milestone, written into the spec, and reviewed afterwards.
+   - `HandBean` trade items (open question 15).
 3. **Claude agent, mode 1.** Tool definitions, prompt caching, retries and fallback, and cost/latency logging. First comparison: Claude vs heuristic.
 4. **Options, modes 2–4.** `Option` model, queues, triggers, accept/reject, fulfil/renege, breach visibility. Scripted trust baselines.
 5. **Evaluation layer.** Metrics computed from logs, a TrueSkill table, a judge plus a hand-labelled set, and a simple report or dashboard.
@@ -338,5 +342,5 @@ Raised while planning milestone 1 (all unresolved):
 12. ~~**Random agent.**~~ Resolved Dec 8, 2026: it picks a legal action type uniformly, then builds a random concrete offer (random partner, random items). Its RNG is seeded separately from the engine's.
 13. ~~**Where actions live.**~~ Resolved Dec 8, 2026: add `engine/actions.py`.
 14. ~~**Driver before milestone 2.**~~ Resolved Dec 8, 2026: milestone 1 has a minimal game loop for the CLI and tests. `GameRunner` replaces it in milestone 2.
-15. **Asking for another player's hand cards.** `HandCard(card_id)` names a card by id, but players can't see each other's card ids. If a player could name ids from another player's hand, a rejection would reveal whether that player holds the card. Milestone 1 lets a player offer only cards from their own hand; asking for a face-up card is allowed, and "I want your red" goes through chat plus a counter-offer. Should offers be able to ask for a bean type from another player's hand (for example `HandBean(bean)`, settled when they accept)?
-16. **Events added in milestone 1.** `ActionAccepted`, `PhaseStarted` and `DeckExhausted` were added (see Action and event schemas). Keep them?
+15. ~~**Asking for another player's hand cards.**~~ Resolved Dec 9, 2026: add a `HandBean(bean)` item, meaning "one bean of this type from that player's hand". Proposing it never checks the other player's hand, so nothing hidden leaks. The giver is a participant, so they must accept; accepting without such a bean is rejected (`ITEM_UNAVAILABLE`, visible only to them). Unless the giver names a card when accepting, the engine takes the matching card nearest the front of their hand. `HandCard(card_id)` stays for a player's own cards. Built in milestone 2.
+16. ~~**Events added in milestone 1.**~~ Resolved Dec 9, 2026: keep `ActionAccepted`, `PhaseStarted` and `DeckExhausted`.
