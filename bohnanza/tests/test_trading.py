@@ -1,0 +1,265 @@
+"""Flip and trade: flips, negotiation ticks, offers, and Plant received cards."""
+
+from bohnanza.engine.actions import (
+    AcceptOffer,
+    FaceUpCard,
+    HandCard,
+    Pass,
+    PlantCard,
+    ProposeOffer,
+    RejectOffer,
+    Transfer,
+    WithdrawOffer,
+)
+from bohnanza.engine.cards import BeanType as B
+from bohnanza.engine.events import EventType
+from bohnanza.engine.rules import Game
+from bohnanza.engine.state import Phase
+from bohnanza.tests.helpers import (
+    act,
+    new_game,
+    ok,
+    pass_round,
+    phase,
+    plant_all_received,
+    rejected,
+    set_field,
+    set_hand,
+    to_trading,
+)
+
+
+def _seats(game: Game) -> tuple[int, int, int]:
+    a = game.state.active_player
+    return a, (a + 1) % 4, (a + 2) % 4
+
+
+def test_flip_puts_two_cards_face_up() -> None:
+    game = new_game()
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    assert [c.bean for c in game.state.face_up if c] == [B.CHILI, B.GREEN]
+
+
+def test_slots_go_in_seat_order_from_active_player() -> None:
+    game = new_game()
+    to_trading(game)
+    a, b, c = _seats(game)
+    assert game.awaiting().player == a
+    ok(game.submit(a, Pass()))
+    assert game.awaiting().player == b
+    rejected(game.submit(a, Pass()), "NOT_YOUR_TURN")  # one action per slot
+    ok(game.submit(b, Pass()))
+    assert game.awaiting().player == c
+
+
+def test_trading_ends_when_everyone_passes_in_one_tick() -> None:
+    game = new_game()
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    pass_round(game)
+    # Kept face-up cards go to the active player to plant.
+    assert game.state.phase is Phase.PLANT_RECEIVED
+    received = game.state.players[game.state.active_player].received
+    assert [c.bean for c in received] == [B.CHILI, B.GREEN]
+
+
+def test_trading_ends_at_max_ticks_and_offers_expire() -> None:
+    game = new_game(max_ticks=2)
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    a, b, _ = _seats(game)
+    ok(act(game, ProposeOffer(transfers=[Transfer(from_=a, to=b, item=FaceUpCard(slot=0))])))
+    pass_round(game)  # tick 0 ends; the proposal means not everyone passed
+    assert game.state.negotiation_tick == 1
+    pass_round(game)  # tick 1 is the last
+    assert game.state.phase is Phase.PLANT_RECEIVED
+    resolved = [e for e in game.events if e.type is EventType.OFFER_RESOLVED]
+    assert resolved[-1].payload["outcome"] == "expired"
+
+
+def test_accepted_offer_moves_cards_to_be_planted() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    set_hand(game, b, [B.SOY, B.RED])
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    soy = game.state.players[b].hand[0]
+    ok(
+        game.submit(
+            a,
+            ProposeOffer(
+                transfers=[
+                    Transfer(from_=a, to=b, item=FaceUpCard(slot=0)),
+                ]
+            ),
+        )
+    )
+    offer_id = game.state.open_offers[0].id
+    ok(
+        game.submit(
+            b,
+            ProposeOffer(
+                transfers=[
+                    Transfer(from_=b, to=a, item=HandCard(card_id=soy.id)),
+                ]
+            ),
+        )
+    )
+    # Nobody passed, so tick 1 begins with the active player. They accept b's gift offer.
+    while game.awaiting().player != a:
+        ok(act(game, Pass()))
+    gift = game.state.open_offers[1].id
+    ok(game.submit(a, AcceptOffer(offer_id=gift)))
+    assert soy in game.state.players[a].received
+    assert soy not in game.state.players[b].hand
+    assert offer_id in [o.id for o in game.state.open_offers]
+
+
+def test_offer_must_involve_active_player() -> None:
+    game = new_game()
+    a, b, c = _seats(game)
+    set_hand(game, b, [B.SOY])
+    to_trading(game)
+    ok(game.submit(a, Pass()))
+    soy = game.state.players[b].hand[0]
+    rejected(
+        game.submit(
+            b,
+            ProposeOffer(
+                transfers=[
+                    Transfer(from_=b, to=c, item=HandCard(card_id=soy.id)),
+                ]
+            ),
+        ),
+        "ACTIVE_PLAYER_NOT_INVOLVED",
+    )
+
+
+def test_cannot_offer_another_players_hand_card() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    set_hand(game, b, [B.SOY])
+    to_trading(game)
+    soy = game.state.players[b].hand[0]
+    rejected(
+        game.submit(
+            a,
+            ProposeOffer(
+                transfers=[
+                    Transfer(from_=b, to=a, item=HandCard(card_id=soy.id)),
+                ]
+            ),
+        ),
+        "HAND_CARD_NOT_YOURS",
+    )
+
+
+def test_only_active_player_gives_face_up_cards() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    ok(game.submit(a, Pass()))
+    rejected(
+        game.submit(
+            b,
+            ProposeOffer(
+                transfers=[
+                    Transfer(from_=b, to=a, item=FaceUpCard(slot=0)),
+                ]
+            ),
+        ),
+        "FACE_UP_NOT_YOURS",
+    )
+    # Asking the active player for a face-up card is fine.
+    ok(
+        game.submit(
+            b,
+            ProposeOffer(
+                transfers=[
+                    Transfer(from_=a, to=b, item=FaceUpCard(slot=0)),
+                ]
+            ),
+        )
+    )
+
+
+def test_three_participants_rejected_without_multiparty() -> None:
+    game = new_game()
+    a, b, c = _seats(game)
+    set_hand(game, a, [B.WAX, B.SOY, B.RED])
+    to_trading(game)  # plants the wax
+    hand = game.state.players[a].hand
+    rejected(
+        game.submit(
+            a,
+            ProposeOffer(
+                transfers=[
+                    Transfer(from_=a, to=b, item=HandCard(card_id=hand[0].id)),
+                    Transfer(from_=a, to=c, item=HandCard(card_id=hand[1].id)),
+                ]
+            ),
+        ),
+        "MULTIPARTY_DISABLED",
+    )
+
+
+def test_reject_and_withdraw_close_offers() -> None:
+    game = new_game()
+    a, b, c = _seats(game)
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    ok(game.submit(a, ProposeOffer(transfers=[Transfer(from_=a, to=b, item=FaceUpCard(slot=0))])))
+    ok(game.submit(b, RejectOffer(offer_id=0)))
+    assert game.state.open_offers == []
+    ok(game.submit(c, ProposeOffer(transfers=[Transfer(from_=a, to=c, item=FaceUpCard(slot=1))])))
+    while game.awaiting().player != c:
+        ok(act(game, Pass()))
+    rejected(game.submit(c, AcceptOffer(offer_id=1)), "NOT_ALLOWED")
+    ok(game.submit(c, WithdrawOffer(offer_id=1)))
+    assert game.state.open_offers == []
+
+
+def test_offer_cancelled_if_item_gone_when_accepted() -> None:
+    game = new_game()
+    a, b, c = _seats(game)
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    ok(game.submit(a, ProposeOffer(transfers=[Transfer(from_=a, to=b, item=FaceUpCard(slot=0))])))
+    ok(game.submit(b, Pass()))
+    ok(game.submit(c, ProposeOffer(transfers=[Transfer(from_=a, to=c, item=FaceUpCard(slot=0))])))
+    while game.awaiting().player != a:
+        ok(act(game, Pass()))
+    ok(game.submit(a, AcceptOffer(offer_id=1)))  # c gets the chili
+    ok(act(game, AcceptOffer(offer_id=0)))  # b accepts too late
+    last = [e for e in game.events if e.type is EventType.OFFER_RESOLVED][-1]
+    assert last.payload["outcome"] == "cancelled"
+    assert game.state.players[b].received == []
+
+
+def test_received_cards_planted_in_seat_order_from_active() -> None:
+    game = new_game()
+    a, b, _ = _seats(game)
+    to_trading(game, flips=[B.CHILI, B.GREEN])
+    set_field(game, b, 0, None, 0)
+    ok(game.submit(a, ProposeOffer(transfers=[Transfer(from_=a, to=b, item=FaceUpCard(slot=0))])))
+    ok(game.submit(b, AcceptOffer(offer_id=0)))
+    pass_round(game)
+    pass_round(game)
+    assert game.state.phase is Phase.PLANT_RECEIVED
+    assert game.awaiting().player == a  # the active player kept the green
+    rejected(game.submit(a, Pass()), "MUST_PLANT")
+    green = game.state.players[a].received[0]
+    ok(game.submit(a, PlantCard(card_id=green.id, field=1)))
+    assert game.awaiting().player == b
+    chili = game.state.players[b].received[0]
+    ok(game.submit(b, PlantCard(card_id=chili.id, field=0)))
+    # Everyone planted, so the Draw phase ran and the next player's turn began.
+    assert phase(game) is Phase.PLANT
+    assert game.state.active_player == b
+
+
+def test_draw_adds_three_cards_to_back_of_hand() -> None:
+    game = new_game()
+    a = game.state.active_player
+    to_trading(game)
+    hand_before = list(game.state.players[a].hand)
+    pass_round(game)
+    me = game.state.players[a]
+    plant_all_received(game)
+    assert me.hand[: len(hand_before)] == hand_before
+    assert len(me.hand) == len(hand_before) + 3

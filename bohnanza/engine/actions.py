@@ -1,0 +1,145 @@
+"""Actions players submit, and the structured results the engine returns."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from bohnanza.engine.events import Event
+
+_ACTION_CONFIG = ConfigDict(frozen=True, extra="forbid")
+
+
+# --- Trade items -------------------------------------------------------------
+
+
+class HandCard(BaseModel):
+    model_config = _ACTION_CONFIG
+    kind: Literal["hand_card"] = "hand_card"
+    card_id: int
+
+
+class FaceUpCard(BaseModel):
+    model_config = _ACTION_CONFIG
+    kind: Literal["face_up_card"] = "face_up_card"
+    slot: int
+
+
+Item = Annotated[HandCard | FaceUpCard, Field(discriminator="kind")]
+
+
+class Transfer(BaseModel):
+    """`{from, to, item}`. `from` is a Python keyword, so the attribute is `from_`."""
+
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        validate_by_name=True,
+        validate_by_alias=True,
+        serialize_by_alias=True,
+    )
+
+    from_: int = Field(alias="from")
+    to: int
+    item: Item
+
+
+# --- Actions -----------------------------------------------------------------
+
+
+class PlantFromHand(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["PlantFromHand"] = "PlantFromHand"
+    field: int
+
+
+class PlantCard(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["PlantCard"] = "PlantCard"
+    card_id: int
+    field: int
+
+
+class Harvest(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["Harvest"] = "Harvest"
+    field: int
+
+
+class ProposeOffer(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["ProposeOffer"] = "ProposeOffer"
+    transfers: list[Transfer]
+
+
+class AcceptOffer(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["AcceptOffer"] = "AcceptOffer"
+    offer_id: int
+
+
+class RejectOffer(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["RejectOffer"] = "RejectOffer"
+    offer_id: int
+
+
+class WithdrawOffer(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["WithdrawOffer"] = "WithdrawOffer"
+    offer_id: int
+
+
+class Pass(BaseModel):
+    model_config = _ACTION_CONFIG
+    type: Literal["Pass"] = "Pass"
+
+
+Action = Annotated[
+    PlantFromHand
+    | PlantCard
+    | Harvest
+    | ProposeOffer
+    | AcceptOffer
+    | RejectOffer
+    | WithdrawOffer
+    | Pass,
+    Field(discriminator="type"),
+]
+
+ACTION_ADAPTER: TypeAdapter[Action] = TypeAdapter(Action)
+
+
+def action_to_json(action: Action) -> dict[str, object]:
+    dumped: dict[str, object] = ACTION_ADAPTER.dump_python(action, mode="json", by_alias=True)
+    return dumped
+
+
+# --- Results -----------------------------------------------------------------
+
+
+class LegalActions(BaseModel):
+    """What a player may do now.
+
+    `actions` lists every concrete legal action. Offers can't be listed in full, so
+    `can_propose_offer` says only whether a `ProposeOffer` is allowed.
+    """
+
+    actions: list[Action] = Field(default_factory=list)
+    can_propose_offer: bool = False
+
+
+class Accepted(BaseModel):
+    ok: Literal[True] = True
+    events: list[Event]
+
+
+class Rejection(BaseModel):
+    ok: Literal[False] = False
+    code: str
+    message: str
+    legal_actions: LegalActions
+
+
+Result = Accepted | Rejection
