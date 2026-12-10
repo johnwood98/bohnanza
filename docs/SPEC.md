@@ -296,6 +296,7 @@ Several incoming cards are valued in order, as if planted one after another. Giv
 - *Decided Dec 9, 2026 (budget):* a tournament with any Claude seat has a hard spending cap, default $5 (`--max-cost`). Once spending reaches the cap, no new games start; games already running finish, so the overshoot is at most one game per worker.
 - *Decided Dec 9, 2026 (testing):* kept light. A scripted fake client covers the decision loop's edge cases (retries, missing or double actions, caps, notes limit, API errors), and a rule-following fake model plays whole games through the real agent code at no cost. Replies recorded from real games may be added as fixtures later.
 - **Config to compare:** model (Haiku / Sonnet / Opus), prompt version, whether the scratchpad is on, and the persona ("you value your reputation" vs. neutral).
+  - *Added Dec 10, 2026:* strategy hints on vs off. The default prompt gives rules and derived facts only, never strategy. A variant adds a short neutral list of things experienced players consider (for example, not leaving a field stuck at one bean, and that taking cards you can't plant forces harvests). The experiment tests whether that helps coins or changes trading behaviour.
 
 ## Evaluation plan
 
