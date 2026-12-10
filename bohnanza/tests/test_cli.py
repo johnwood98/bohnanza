@@ -1,5 +1,7 @@
 """CLI command parsing and a scripted human seat."""
 
+from pathlib import Path
+
 import pytest
 
 from bohnanza.agents.base import OutgoingMessage
@@ -91,3 +93,32 @@ def test_watch_mode_plays_a_full_game(capsys: pytest.CaptureFixture[str]) -> Non
 def test_watch_heuristics(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--seed", "1", "--watch", "--opponents", "heuristic"]) == 0
     assert "Game over after" in capsys.readouterr().out
+
+
+def test_log_option_saves_a_replayable_game(tmp_path: Path) -> None:
+    from bohnanza.engine.replay import replay_matches
+    from bohnanza.runner.logs import read_game_log
+
+    path = tmp_path / "g.jsonl"
+    assert main(["--seed", "2", "--watch", "--log", str(path)]) == 0
+    header, rec = read_game_log(path)
+    assert header["seats"] == ["random"] * 4
+    assert replay_matches(rec)
+
+
+def test_quitting_still_saves_the_log_with_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bohnanza.engine.replay import replay_matches
+    from bohnanza.runner.logs import read_game_log
+
+    lines = iter(["say all anyone need blue?", "harvest 0", "quit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(lines))
+    path = tmp_path / "q.jsonl"
+    assert main(["--seed", "2", "--seat", "0", "--log", str(path)]) == 0
+    header, rec = read_game_log(path)
+    assert header["seats"][0] == "human"
+    chat = [e for e in rec.events if e.type == "ChatMessage"]
+    assert replay_matches(rec)
+    # The message goes out together with the next action, accepted or not.
+    assert [e.payload["text"] for e in chat] == ["anyone need blue?"]

@@ -73,12 +73,14 @@ class GameRunner:
         self.after_step = after_step
         self.clock = clock
         self.incidents: list[Incident] = []
+        self.table: Table | None = None  # set by run(), so a stopped game can still be saved
         self.decisions = 0
         self.rejections = 0
 
     def run(self, seed: int) -> Table:
         game = Game.new(seed, self.config)
         table = Table(game, self.clock)
+        self.table = table
         sessions = [table.session(seat) for seat in range(self.config.num_players)]
         last_seen = [-1] * self.config.num_players
         streak = 0

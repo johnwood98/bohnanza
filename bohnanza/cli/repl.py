@@ -3,18 +3,20 @@
 uv run bohnanza --seed 7            # you are seat 0, random agents fill the rest
 uv run bohnanza --seed 7 --opponents heuristic   # play against the greedy heuristic
 uv run bohnanza --seed 7 --watch    # four random agents, printed as they play
+uv run bohnanza --seed 7 --log logs/mygame.jsonl   # save the game, chat included
 """
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, Literal
 
 from bohnanza.agents.base import Agent, OutgoingMessage
 from bohnanza.agents.heuristic import HeuristicAgent
 from bohnanza.agents.random import RandomAgent
-from bohnanza.api.session import ChatMessageView, Observation
+from bohnanza.api.session import ChatMessageView, Observation, Table
 from bohnanza.api.views import PlayerView
 from bohnanza.engine.actions import (
     Accepted,
@@ -38,7 +40,8 @@ from bohnanza.engine.actions import (
 from bohnanza.engine.cards import BeanType
 from bohnanza.engine.config import GameConfig
 from bohnanza.engine.state import Phase
-from bohnanza.runner.game_runner import play_game
+from bohnanza.runner.game_runner import GameRunner
+from bohnanza.runner.logs import write_game_log
 
 HELP = """\
 Commands
@@ -232,10 +235,11 @@ class HumanAgent:
 
     def __init__(
         self,
-        input_fn: Callable[[str], str] = input,
+        input_fn: Callable[[str], str] | None = None,
         print_fn: Callable[[str], None] = print,
     ) -> None:
-        self.input = input_fn
+        # Look up input() at call time, so tests and wrappers can replace it.
+        self.input: Callable[[str], str] = input_fn or (lambda prompt: input(prompt))
         self.print = print_fn
 
     def act(
@@ -296,6 +300,15 @@ class WatchingAgent(RandomAgent):
         return action, msgs
 
 
+def _save_log(
+    path: Path | None, seed: int, config: GameConfig, seats: list[str], table: Table | None
+) -> None:
+    if path is None or table is None:
+        return
+    write_game_log(path, game_id=path.stem, seed=seed, config=config, seats=seats, events=table.log)
+    print(f"Game log saved to {path}")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bohnanza", description="Play Bohnanza in a terminal.")
     parser.add_argument("--seed", type=int, default=0)
@@ -308,6 +321,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=("random", "heuristic"),
         default="random",
         help="agent type for the other seats (default random)",
+    )
+    parser.add_argument(
+        "--log",
+        type=Path,
+        default=None,
+        help="save the game (including chat) as a JSONL log, even if you quit early",
     )
     args = parser.parse_args(argv)
 
@@ -324,11 +343,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             agents.append(RandomAgent(f"{args.seed}:agent:{seat}"))
     if not args.watch:
         print(HELP)
+    names = [
+        "human" if not args.watch and seat == args.seat else args.opponents
+        for seat in range(args.players)
+    ]
+    runner = GameRunner(agents, config)
     try:
-        table = play_game(args.seed, agents, config)
+        table = runner.run(args.seed)
     except (QuitGame, KeyboardInterrupt):
         print("\nBye.")
+        _save_log(args.log, args.seed, config, names, runner.table)
         return 0
+    _save_log(args.log, args.seed, config, names, table)
     result = table.game.state.result
     assert result is not None
     print(
