@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from bohnanza.api.views import PlayerView, ViewBuilder
 from bohnanza.engine.actions import Accepted, Action, LegalActions, Rejection
@@ -21,6 +21,9 @@ from bohnanza.engine.rules import Awaiting, Game
 class Observation(BaseModel):
     view: PlayerView
     awaiting: Awaiting
+    # Events this player can see that arrived since their previous observation,
+    # including chat. Lets agents and humans see what happened in between.
+    new_events: list[Event] = Field(default_factory=list)
 
 
 class ChatMessageView(BaseModel):
@@ -58,9 +61,14 @@ class PlayerSession:
 
     def get_observation(self) -> Observation:
         self.table._sync()
-        view = self._builder.apply_all(self.table.log[self._folded :])
+        fresh = [e for e in self.table.log[self._folded :] if e.visible_to(self.player)]
+        view = self._builder.apply_all(fresh)
         self._folded = len(self.table.log)
-        return Observation(view=view.model_copy(deep=True), awaiting=self.table.game.awaiting())
+        return Observation(
+            view=view.model_copy(deep=True),
+            awaiting=self.table.game.awaiting(),
+            new_events=fresh,
+        )
 
     def list_legal_actions(self) -> LegalActions:
         return self.table.game.legal_actions(self.player)
