@@ -122,6 +122,7 @@ raw_actions = st.fixed_dictionaries(
         "card_id": st.integers(-1, 131),
         "offer_id": st.integers(-1, 30),
         "card_ids": st.lists(st.integers(-1, 131), max_size=2),
+        "still_discussing": st.booleans(),
         "transfers": st.lists(
             st.fixed_dictionaries(
                 {

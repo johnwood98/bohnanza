@@ -368,3 +368,51 @@ def test_hand_bean_trade_updates_views() -> None:
     va = build_view(game.events, a)
     assert va.seats[b].hand_size == len(dealt) - 1
     assert va.seats[a].received[-1] == given
+
+
+# --- Pass(still_discussing): keeping the negotiation open -------------------
+
+
+def test_still_discussing_pass_keeps_trading_open() -> None:
+    game = new_game()
+    to_trading(game)
+    ok(act(game, Pass(still_discussing=True)))  # active player wants to keep talking
+    while game.state.negotiation_tick == 0:
+        ok(act(game, Pass()))
+    # Not everyone passed "ready to end" in tick 0, so tick 1 started.
+    assert game.state.phase is Phase.FLIP_AND_TRADE
+    pass_round(game)  # now everyone is ready to end
+    assert phase(game) is Phase.PLANT_RECEIVED
+
+
+def test_still_discussing_cannot_go_past_max_ticks() -> None:
+    game = new_game(max_ticks=3)
+    to_trading(game)
+    while phase(game) is Phase.FLIP_AND_TRADE:
+        ok(act(game, Pass(still_discussing=True)))
+    assert game.state.negotiation_tick == 2  # ticks 0, 1, 2
+    assert phase(game) is Phase.PLANT_RECEIVED
+
+
+def test_default_max_ticks_is_eight() -> None:
+    from bohnanza.engine.config import GameConfig
+
+    assert GameConfig().max_ticks == 8
+
+
+def test_pass_flag_is_omitted_from_logs_when_false() -> None:
+    from bohnanza.engine.actions import action_to_json
+
+    assert action_to_json(Pass()) == {"type": "Pass"}
+    assert action_to_json(Pass(still_discussing=True)) == {
+        "type": "Pass",
+        "still_discussing": True,
+    }
+
+
+def test_both_passes_are_legal_while_trading() -> None:
+    game = new_game()
+    to_trading(game)
+    legal = game.legal_actions(game.state.active_player).actions
+    assert Pass() in legal
+    assert Pass(still_discussing=True) in legal

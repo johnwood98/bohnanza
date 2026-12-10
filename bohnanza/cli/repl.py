@@ -314,7 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--players", type=int, default=4, choices=(4, 5))
     parser.add_argument("--seat", type=int, default=0, help="your seat (default 0)")
-    parser.add_argument("--max-ticks", type=int, default=5)
+    parser.add_argument("--max-ticks", type=int, default=8)
     parser.add_argument("--watch", action="store_true", help="agents only, printed as they play")
     parser.add_argument(
         "--opponents",

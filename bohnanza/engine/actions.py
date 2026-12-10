@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    model_serializer,
+)
 
 from bohnanza.engine.cards import BeanType
 from bohnanza.engine.events import Event
@@ -110,8 +117,21 @@ class WithdrawOffer(BaseModel):
 
 
 class Pass(BaseModel):
+    """No game move. During trading, `still_discussing=True` means "nothing from me right
+    now, but keep the negotiation going": trading ends only when everyone passes with it
+    false in the same tick. Outside trading the flag has no effect."""
+
     model_config = _ACTION_CONFIG
     type: Literal["Pass"] = "Pass"
+    still_discussing: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_default_flag(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Keep logs compact and older logs (written before the flag existed) replayable.
+        data: dict[str, Any] = handler(self)
+        if not self.still_discussing:
+            data.pop("still_discussing", None)
+        return data
 
 
 Action = Annotated[

@@ -22,7 +22,7 @@ class GameConfig(BaseModel):
         default_factory=lambda: {bean: dict(table) for bean, table in DEFAULT_PAYOUTS.items()}
     )
     max_exhaustions: int = Field(default=3, ge=1)
-    max_ticks: int = Field(default=5, ge=1)
+    max_ticks: int = Field(default=8, ge=1)
 
     # Mode flags (spec: Game modes). Milestone 1 implements mode 1 only.
     options_enabled: bool = False

@@ -170,6 +170,7 @@ class Game:
                         actions.append(AcceptOffer(offer_id=offer.id))
                     actions.append(RejectOffer(offer_id=offer.id))
             actions.append(Pass())
+            actions.append(Pass(still_discussing=True))
             has_face_up = any(c is not None for c in s.face_up)
             can_offer = bool(me.hand) or has_face_up
         elif s.phase is Phase.PLANT_RECEIVED:
@@ -488,11 +489,13 @@ class Game:
                 self._plant(player, f, card, source="received")
                 if self._next_receiver() is None:
                     self._finish_plant_received()
-            case Pass():
+            case Pass(still_discussing=still_discussing):
                 if s.phase is Phase.PLANT:
                     self._start_flip_and_trade()
                 else:
-                    self._advance_trade_slot(passed_by=player)
+                    # A "still discussing" pass uses up the slot but doesn't count toward
+                    # everyone passing, so trading continues (up to max_ticks).
+                    self._advance_trade_slot(passed_by=None if still_discussing else player)
             case ProposeOffer(transfers=transfers):
                 self._propose(player, transfers)
                 self._advance_trade_slot(passed_by=None)

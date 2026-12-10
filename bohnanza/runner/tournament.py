@@ -49,7 +49,7 @@ class GameJob(BaseModel):
     seed: int
     seats: list[str]
     rotation: int
-    max_ticks: int = 5
+    max_ticks: int = 8
     log_dir: str | None = None
     verify_replay: bool = False
 
@@ -58,7 +58,7 @@ def schedule(
     lineup: Sequence[str],
     seeds: Sequence[int],
     *,
-    max_ticks: int = 5,
+    max_ticks: int = 8,
     log_dir: Path | None = None,
     verify_replay: bool = False,
 ) -> list[GameJob]:
@@ -253,7 +253,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--seeds", type=int, default=25, help="number of seeds")
     parser.add_argument("--seed-start", type=int, default=0)
-    parser.add_argument("--max-ticks", type=int, default=5)
+    parser.add_argument("--max-ticks", type=int, default=8)
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument(
         "--log-dir", type=Path, default=None, help="default: logs/<timestamp>-<lineup>"
