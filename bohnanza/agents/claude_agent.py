@@ -204,6 +204,27 @@ class Fallback(BaseModel):
     action: dict[str, Any]
 
 
+class BudgetExceeded(Exception):
+    """A game reached its spending cap. The runner stops the game and marks it invalid."""
+
+
+class GameBudget:
+    """Spending cap shared by every Claude seat in one game."""
+
+    def __init__(self, limit_usd: float) -> None:
+        self.limit_usd = limit_usd
+        self.spent_usd = 0.0
+
+    def charge(self, usd: float | None) -> None:
+        self.spent_usd += usd or 0.0
+
+    def check(self) -> None:
+        if self.spent_usd >= self.limit_usd:
+            raise BudgetExceeded(
+                f"game cost cap reached: ${self.spent_usd:.4f} of ${self.limit_usd:.2f}"
+            )
+
+
 class MessagesAPI(Protocol):
     def create(self, **kwargs: Any) -> Any: ...
 
@@ -234,6 +255,7 @@ class ClaudeAgent:
         max_tokens: int = 16_000,
         effort: str | None = None,
         on_call: Callable[[CallRecord], None] | None = None,
+        budget: GameBudget | None = None,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         if client is None:
@@ -249,6 +271,7 @@ class ClaudeAgent:
         self.max_tokens = max_tokens
         self.effort = effort
         self.on_call = on_call
+        self.budget = budget
         self.clock = clock
 
         self.notes = ""
@@ -327,6 +350,8 @@ class ClaudeAgent:
         assert self._convo is not None
         outgoing: list[OutgoingMessage] = []
         while self._calls < self.max_calls:
+            if self.budget is not None:
+                self.budget.check()
             self._calls += 1
             start = self.clock()
             try:
@@ -488,6 +513,8 @@ class ClaudeAgent:
             error=error,
         )
         self.records.append(record)
+        if self.budget is not None:
+            self.budget.charge(record.cost_usd)
         if self.on_call is not None:
             self.on_call(record)
 

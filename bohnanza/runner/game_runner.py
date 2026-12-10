@@ -35,6 +35,22 @@ class Incident(BaseModel):
     detail: str
 
 
+class LLMUsage(BaseModel):
+    """API usage of the LLM seats in one game."""
+
+    api_calls: int = 0
+    cost_usd: float = 0.0
+    input_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    output_tokens: int = 0
+    latencies_ms: list[float] = Field(default_factory=list)
+    decisions: int = 0
+    notes_updates: int = 0
+    api_error_fallbacks: int = 0
+    call_cap_fallbacks: int = 0
+
+
 class GameOutcome(BaseModel):
     """One finished game, as a tournament records it."""
 
@@ -51,6 +67,10 @@ class GameOutcome(BaseModel):
     replay_ok: bool | None = None
     log_path: str | None = None
     error: str | None = None
+    # Set when the game finished (or stopped) but must not count in the results.
+    invalid: str | None = None
+    llm: LLMUsage | None = None  # totals over every LLM seat in the game
+    trace_path: str | None = None
 
 
 class GameRunner:

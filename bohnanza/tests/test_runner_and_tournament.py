@@ -121,7 +121,7 @@ def test_run_job_records_crashes_instead_of_raising(monkeypatch: pytest.MonkeyPa
 def test_tournament_writes_logs_and_summarizes(tmp_path: Path) -> None:
     lineup = ["heuristic", "random", "random", "random"]
     jobs = schedule(lineup, seeds=[0], log_dir=tmp_path, verify_replay=True)
-    outcomes = run_tournament(jobs, workers=1)
+    outcomes, _ = run_tournament(jobs, workers=1)
     assert all(o.error is None and o.replay_ok for o in outcomes)
     assert len(list((tmp_path / "games").glob("*.jsonl"))) == 4
     summary = summarize(lineup, outcomes)
@@ -159,3 +159,41 @@ def test_wilson_interval() -> None:
     assert hi == pytest.approx(0.596, abs=1e-3)
     assert wilson(0, 0) == (0.0, 0.0)
     assert wilson(10, 10)[1] == 1.0
+
+
+# --- Claude seats (through the fake model; never the real API) --------------
+
+
+def test_fake_claude_game_writes_a_trace_and_usage(tmp_path: Path) -> None:
+    import json
+
+    lineup = ["fake-claude", "heuristic", "heuristic", "heuristic"]
+    jobs = schedule(lineup, seeds=[0], log_dir=tmp_path, rotations=1, verify_replay=True)
+    outcomes, skipped = run_tournament(jobs, workers=1)
+    assert skipped == 0 and len(outcomes) == 1
+    o = outcomes[0]
+    assert o.error is None and o.invalid is None and o.replay_ok
+    assert o.llm is not None and o.llm.api_calls >= o.llm.decisions > 0
+    assert o.trace_path is not None
+    lines = [json.loads(line) for line in Path(o.trace_path).read_text().splitlines()]
+    assert lines[0]["kind"] == "header" and "Bohnanza" in lines[0]["system_prompt"]
+    assert sum(line["kind"] == "call" for line in lines) == o.llm.api_calls
+    summary = summarize(lineup, outcomes)
+    assert summary.llm is not None and summary.llm.cache_hit_rate > 0.5
+
+
+def test_game_cost_cap_stops_the_game_and_marks_it_invalid(tmp_path: Path) -> None:
+    lineup = ["fake-claude", "heuristic", "heuristic", "heuristic"]
+    jobs = schedule(lineup, seeds=[0], log_dir=tmp_path, rotations=1, game_cap_usd=0.001)
+    outcomes, _ = run_tournament(jobs, workers=1)
+    o = outcomes[0]
+    assert o.error is None and o.invalid is not None and "cost cap" in o.invalid
+    assert o.result is None and o.log_path is not None  # partial game still logged
+    assert summarize(lineup, outcomes).invalid == 1
+
+
+def test_tournament_cost_cap_stops_starting_games() -> None:
+    lineup = ["fake-claude", "heuristic", "heuristic", "heuristic"]
+    jobs = schedule(lineup, seeds=[0, 1, 2], rotations=1)
+    outcomes, skipped = run_tournament(jobs, workers=1, max_cost_usd=0.000001)
+    assert len(outcomes) == 1 and skipped == 2
