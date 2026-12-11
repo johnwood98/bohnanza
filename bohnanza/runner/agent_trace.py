@@ -53,6 +53,7 @@ class TraceWriter:
                     "seat": record.seat,
                     "model": agent.model,
                     "prompt_version": PROMPT_VERSION,
+                    "strategy": agent.strategy,
                     "system_prompt": agent.system_prompt,
                     "tools": agent.tools,
                 }

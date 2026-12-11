@@ -40,6 +40,7 @@ from pydantic import BaseModel
 
 from bohnanza.agents.base import Agent
 from bohnanza.agents.claude_agent import DEFAULT_MODEL, BudgetExceeded, ClaudeAgent, GameBudget
+from bohnanza.agents.claude_prompts import STRATEGY_TEXT
 from bohnanza.agents.fake_claude import RuleFollowingClient
 from bohnanza.agents.heuristic import HeuristicAgent
 from bohnanza.agents.random import RandomAgent
@@ -71,6 +72,7 @@ class GameJob(BaseModel):
     effort: str | None = None
     game_cap_usd: float = 1.0
     live: bool = False
+    strategy: str | None = None
 
 
 def schedule(
@@ -85,6 +87,7 @@ def schedule(
     effort: str | None = None,
     game_cap_usd: float = 1.0,
     live: bool = False,
+    strategy: str | None = None,
 ) -> list[GameJob]:
     """One job per (seed, seat rotation); `rotations` limits how many rotations per seed.
     The remaining options only matter for Claude seats."""
@@ -109,6 +112,7 @@ def schedule(
                     effort=effort,
                     game_cap_usd=game_cap_usd,
                     live=live,
+                    strategy=strategy,
                 )
             )
     return jobs
@@ -123,7 +127,9 @@ def _make_agents(
         seed = f"{job.seed}:{job.rotation}:{seat}"
         if name in LLM_AGENTS:
             client = RuleFollowingClient(seed) if name == "fake-claude" else None
-            agent = ClaudeAgent(client, job.model, effort=job.effort, budget=budget)
+            agent = ClaudeAgent(
+                client, job.model, effort=job.effort, strategy=job.strategy, budget=budget
+            )
             if trace is not None:
                 trace.attach(agent)
             agents.append(agent)
@@ -430,6 +436,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--max-cost", type=float, default=5.0, help="tournament spending cap in USD (default 5)"
     )
+    parser.add_argument(
+        "--strategy",
+        choices=["none", *STRATEGY_TEXT],
+        default="none",
+        help="strategy section in the Claude prompt (default: none)",
+    )
     parser.add_argument("--game-cap", type=float, default=1.0, help="per-game cap in USD")
     parser.add_argument(
         "--quiet", action="store_true", help="don't print Claude's calls and thinking live"
@@ -466,6 +478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         effort=args.effort,
         game_cap_usd=args.game_cap,
         live=not args.quiet,
+        strategy=None if args.strategy == "none" else args.strategy,
     )
 
     started = time.perf_counter()

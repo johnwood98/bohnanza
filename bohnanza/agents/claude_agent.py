@@ -252,6 +252,7 @@ class ClaudeAgent:
         model: str = DEFAULT_MODEL,
         *,
         persona: str | None = None,
+        strategy: str | None = None,
         think_tool: bool = True,
         strict: bool = True,
         max_calls: int = 6,
@@ -269,6 +270,7 @@ class ClaudeAgent:
             self.client = client
         self.model = model
         self.persona = persona
+        self.strategy = strategy
         self.tools = build_tools(think_tool, strict)
         self.max_calls = max_calls
         self.max_tokens = max_tokens
@@ -309,7 +311,9 @@ class ClaudeAgent:
         view = observation.view
         self._seat, self._seq = view.me, view.last_seq
         if self.system_prompt is None:
-            self.system_prompt = build_system_prompt(view.config or GameConfig(), self.persona)
+            self.system_prompt = build_system_prompt(
+                view.config or GameConfig(), self.persona, self.strategy
+            )
 
         if self._convo is not None and self._rejection is not None and self._submit_id:
             # A retry within the same decision: answer the rejected submit_action.
