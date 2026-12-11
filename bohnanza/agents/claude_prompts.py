@@ -19,6 +19,10 @@ from bohnanza.engine.config import DRAW_COUNT, FLIP_COUNT, GameConfig
 from bohnanza.engine.events import Event, EventType
 from bohnanza.engine.state import Phase
 
+# Bump whenever the prompt text changes; the agent trace records it.
+# v1: first real game (Dec 10). v2: face-up rules clarified, any hand card tradable,
+# a format example for ProposeOffer.
+PROMPT_VERSION = 2
 NOTES_LIMIT = 1000
 MAX_HISTORY_LINES = 60
 
@@ -79,7 +83,7 @@ A harvest pays the highest coin value whose threshold the field has reached. For
 The active player's turn has four phases:
 1. Plant: the active player must plant the front card of their hand, then may plant the next card or pass.
 2. Flip and trade: {FLIP_COUNT} cards are turned face up from the deck. Then negotiation runs in ticks, at most {config.max_ticks}. In each tick every player gets one slot, in seat order starting with the active player. On your slot you take exactly one action: propose, accept, reject or withdraw an offer, or pass. A pass with still_discussing=false means you are ready to end trading; a pass with still_discussing=true means "nothing from me right now, but keep negotiating". Trading ends when every player passes with still_discussing=false in the same tick, or after tick {config.max_ticks}. Offers still open then expire.
-3. Plant received cards: every player plants every card they received in trades, and the active player also plants the face-up cards they kept. Players go in seat order from the active player; this can force harvests.
+3. Plant received cards: every player plants every card they received in trades. Face-up cards that nobody traded away go to the active player automatically, who must plant them too. Players go in seat order from the active player; this can force harvests.
 4. Draw: the active player draws {DRAW_COUNT} cards to the back of their hand.
 
 ## Trading
@@ -87,7 +91,10 @@ The active player's turn has four phases:
 - An offer is a list of transfers, each {{"from": seat, "to": seat, "item": item}}. Items:
   - {{"kind": "hand_card", "card_id": 57}}: a specific card from YOUR OWN hand.
   - {{"kind": "hand_bean", "bean": "red"}}: one bean of that type from a player's hand. You can't see other players' hands, so you ask for a bean type; the giver chooses which of their matching cards to give when they accept, and can't accept if they have none.
-  - {{"kind": "face_up_card", "slot": 0}}: a face-up card. Only the active player can give these.
+  - {{"kind": "face_up_card", "slot": 0}}: a face-up card. They belong to the active player, so in a transfer the active player is always the giver. Any player can propose an offer that asks the active player for a face-up card; the active player gives it by accepting.
+- You can offer any card in your hand, not only the front one.
+- Example of the format only: p2 (not active) proposes to the active player p0 "your face-up card in slot 1 for my card #57":
+  {{"type": "ProposeOffer", "transfers": [{{"from": 0, "to": 2, "item": {{"kind": "face_up_card", "slot": 1}}}}, {{"from": 2, "to": 0, "item": {{"kind": "hand_card", "card_id": 57}}}}]}}
 - A gift is an offer where only one side gives something.
 - An offer goes through when every other participant accepts it. Any participant can reject it, which ends it; the proposer can withdraw it. If an item is no longer available when the last participant accepts, the offer is cancelled.
 - Every card you receive must be planted in the Plant received cards phase, so think about whether you can plant what you take.

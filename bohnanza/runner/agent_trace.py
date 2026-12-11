@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from bohnanza.agents.claude_agent import CallRecord, ClaudeAgent
+from bohnanza.agents.claude_prompts import PROMPT_VERSION
 from bohnanza.runner.game_runner import LLMUsage
 
 THOUGHT_PREVIEW = 600
@@ -51,6 +52,7 @@ class TraceWriter:
                     "game_id": self.game_id,
                     "seat": record.seat,
                     "model": agent.model,
+                    "prompt_version": PROMPT_VERSION,
                     "system_prompt": agent.system_prompt,
                     "tools": agent.tools,
                 }

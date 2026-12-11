@@ -196,3 +196,16 @@ def test_recipients_are_read_leniently_and_failures_are_reported() -> None:
     next_message = client.requests[1]["messages"][0]["content"]
     assert "<harness_notices>" in next_message
     assert '"hi bob" was NOT sent' in next_message and "yourself" in next_message
+
+
+def test_offer_example_in_system_prompt_is_a_valid_action() -> None:
+    import json
+    import re
+
+    from bohnanza.agents.claude_prompts import build_system_prompt
+    from bohnanza.engine.actions import ACTION_ADAPTER, ProposeOffer
+
+    prompt = build_system_prompt(GameConfig())
+    match = re.search(r"  (\{\"type\": \"ProposeOffer\".*\})\n", prompt)
+    assert match is not None
+    assert isinstance(ACTION_ADAPTER.validate_python(json.loads(match.group(1))), ProposeOffer)
