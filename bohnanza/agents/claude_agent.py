@@ -134,7 +134,10 @@ def build_tools(think_tool: bool = True, strict: bool = True) -> list[dict[str, 
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "to": {"anyOf": [{"type": "integer"}, {"type": "string", "enum": ["all"]}]},
+                    "to": {
+                        "type": "string",
+                        "description": 'A seat number such as "2", or "all".',
+                    },
                     "text": {"type": "string"},
                 },
                 "required": ["to", "text"],
@@ -288,6 +291,7 @@ class ClaudeAgent:
         self._submit_id: str | None = None
         self._other_results: list[dict[str, Any]] = []
         self._rejection: Rejection | None = None
+        self._notices: list[str] = []  # harness notes shown at the next decision
 
     @property
     def api_error_fallbacks(self) -> int:
@@ -328,7 +332,8 @@ class ClaudeAgent:
         else:
             self.decision += 1
             self._calls = 0
-            message = render_decision(observation, legal_actions, self.notes)
+            message = render_decision(observation, legal_actions, self.notes, self._notices)
+            self._notices = []
             self._convo = [{"role": "user", "content": message}]
             sent = [message]
         self._rejection = None
@@ -420,17 +425,22 @@ class ClaudeAgent:
             args = block.input if isinstance(block.input, dict) else {}
             match block.name:
                 case "send_message":
-                    try:
-                        msg = OutgoingMessage.model_validate(
-                            {"to": args.get("to"), "text": str(args.get("text", ""))}
+                    text = str(args.get("text", ""))
+                    to = parse_recipient(args.get("to"))
+                    problem = None
+                    if to is None:
+                        problem = (
+                            f'unknown recipient {args.get("to")!r} (use a seat number or "all")'
                         )
-                    except ValidationError:
-                        answer(block, 'Invalid recipient: use a seat number or "all".', True)
+                    elif to == self._seat:
+                        problem = "you can't message yourself"
+                    if problem is not None:
+                        # The decision may end with this reply, so also report it next time.
+                        self._notices.append(f'Your message "{text[:80]}" was NOT sent: {problem}.')
+                        answer(block, f"Not sent: {problem}.", True)
                         continue
-                    if msg.to == self._seat:
-                        answer(block, "You can't message yourself.", True)
-                        continue
-                    outgoing.append(msg)
+                    assert to is not None
+                    outgoing.append(OutgoingMessage(to=to, text=text))
                     answer(block, "Sent. Other players read it after your action.")
                 case "update_notes":
                     text = str(args.get("notes", ""))
@@ -517,6 +527,21 @@ class ClaudeAgent:
             self.budget.charge(record.cost_usd)
         if self.on_call is not None:
             self.on_call(record)
+
+
+def parse_recipient(raw: Any) -> int | Literal["all"] | None:
+    """Read a chat recipient leniently: 2, "2", "p2", " \"all\" " and "ALL" all work."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 0 else None
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().strip("\"'").strip().lower()
+    if cleaned == "all":
+        return "all"
+    cleaned = cleaned.removeprefix("p").removeprefix("seat").strip()
+    return int(cleaned) if cleaned.isdigit() else None
 
 
 def _usage_dict(usage: Any) -> dict[str, Any]:

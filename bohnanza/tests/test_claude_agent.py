@@ -161,3 +161,38 @@ def test_whole_game_through_the_fake_model() -> None:
     # Seat-independent system prompt, so every seat can share one cached prefix.
     assert agents[0].system_prompt == agents[1].system_prompt
     assert sum(a.notes_updates for a in agents) > 0
+
+
+def test_recipients_are_read_leniently_and_failures_are_reported() -> None:
+    from bohnanza.agents.claude_agent import parse_recipient
+
+    assert [parse_recipient(r) for r in ('"all"', " ALL ", "2", "p2", 3, "bob", -1)] == [
+        "all",
+        "all",
+        2,
+        2,
+        3,
+        None,
+        None,
+    ]
+    session = _seat_to_move()
+    me = session.player
+    client = ScriptedClient(
+        [
+            [
+                tool("send_message", to='"all"', text="hi all"),
+                tool("send_message", to="bob", text="hi bob"),
+                tool("send_message", to=str(me), text="hi me"),
+                submit(type="PlantFromHand", field=0),
+            ],
+            [submit(type="Pass")],
+        ]
+    )
+    agent = ClaudeAgent(client)
+    action, outgoing = agent.act(session.get_observation(), session.list_legal_actions(), [])
+    assert [m.to for m in outgoing] == ["all"]
+    agent.on_result(session.submit_action(action))
+    agent.act(session.get_observation(), session.list_legal_actions(), [])
+    next_message = client.requests[1]["messages"][0]["content"]
+    assert "<harness_notices>" in next_message
+    assert '"hi bob" was NOT sent' in next_message and "yourself" in next_message

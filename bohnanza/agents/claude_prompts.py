@@ -277,7 +277,9 @@ def _compact(d: dict[str, object]) -> str:
     return json.dumps(d, separators=(", ", ": "))
 
 
-def render_decision(obs: Observation, legal: LegalActions, notes: str) -> str:
+def render_decision(
+    obs: Observation, legal: LegalActions, notes: str, notices: list[str] | None = None
+) -> str:
     """The per-decision user message."""
     view, aw = obs.view, obs.awaiting
     config = view.config or GameConfig()
@@ -288,11 +290,14 @@ def render_decision(obs: Observation, legal: LegalActions, notes: str) -> str:
     if aw.kind == "trade":
         header += f" Negotiation tick {aw.negotiation_tick + 1} of {config.max_ticks}."
     asked = _ASKED.get(aw.kind, "")
+    notice_block = (
+        "\n<harness_notices>\n" + "\n".join(notices) + "\n</harness_notices>\n" if notices else ""
+    )
     return f"""<decision>
 {header}
 {asked}
 </decision>
-
+{notice_block}
 <your_notes>
 {notes or "(empty)"}
 </your_notes>
