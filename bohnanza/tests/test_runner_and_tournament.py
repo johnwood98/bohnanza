@@ -197,3 +197,21 @@ def test_tournament_cost_cap_stops_starting_games() -> None:
     jobs = schedule(lineup, seeds=[0, 1, 2], rotations=1)
     outcomes, skipped = run_tournament(jobs, workers=1, max_cost_usd=0.000001)
     assert len(outcomes) == 1 and skipped == 2
+
+
+def test_analyze_reads_game_logs_and_agent_traces(tmp_path: Path) -> None:
+    from bohnanza.runner.analyze import analyze_run, format_report
+
+    lineup = ["fake-claude", "heuristic", "heuristic", "heuristic"]
+    outcomes, _ = run_tournament(schedule(lineup, seeds=[0], log_dir=tmp_path, rotations=1))
+    stats = analyze_run(tmp_path)
+    assert stats.games == 1
+    claude, heuristic = stats.agents["fake-claude"], stats.agents["heuristic"]
+    assert claude.llm and not heuristic.llm
+    assert heuristic.seat_games == 3 and claude.seat_games == 1
+    result = outcomes[0].result
+    assert result is not None
+    assert claude.coins == result.coins[0]
+    assert claude.api_calls == outcomes[0].llm.api_calls if outcomes[0].llm else False
+    assert heuristic.offers_proposed > 0
+    assert "coins / game" in format_report([stats])
